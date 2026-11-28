@@ -484,3 +484,35 @@ describe("task-oversight health & workload thresholds", () => {
     expect(scoped[1].tasks.map((row) => row.id)).toEqual([3]);
   });
 });
+
+
+describe("rescheduled checklist deadlines", () => {
+  it("recalculates due-soon status after a deadline changes", () => {
+    const now = new Date("2030-05-20T12:00:00Z");
+
+    const original = task({
+      id: 40,
+      title: "Setup",
+      task_kind: "checklist",
+      due_date: "2030-05-21T12:00:00Z",
+    });
+
+    const rescheduled = {
+      ...original,
+      due_date: "2030-05-25T12:00:00Z",
+    };
+
+    expect(isDueWithinNext48Hours(original, now)).toBe(true);
+
+    expect(
+      isDueWithinNext48Hours(rescheduled, now),
+    ).toBe(false);
+
+    expect(
+      isDueWithinNext48Hours(
+        { ...rescheduled, due_date: original.due_date },
+        now,
+      ),
+    ).toBe(true);
+  });
+});

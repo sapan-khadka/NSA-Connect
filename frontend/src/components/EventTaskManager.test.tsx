@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AxiosError } from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -314,6 +314,186 @@ describe("EventTaskManager", () => {
       ...overrides,
     });
   }
+
+  it("preserves another checklist deadline when assignment fails", async () => {
+    const user = userEvent.setup();
+
+    const first = makeChecklist({
+      id: 40,
+      title: "Setup",
+      group_name: "Setup",
+    });
+
+    const second = makeChecklist({
+      id: 41,
+      title: "Publicity",
+      group_name: "Publicity",
+      checklist_items: [
+        { id: 17, label: "Print posters", is_completed: false, sort_order: 0 },
+      ],
+    });
+
+    const localDeadline = "2030-05-25T15:30";
+    const deadline = new Date(localDeadline).toISOString();
+
+    let rejectAssignment!: (reason: Error) => void;
+
+    const pendingAssignment = new Promise<EventTaskResponse>(
+      (_resolve, reject) => {
+        rejectAssignment = reject;
+      },
+    );
+
+    mockedFetch.mockResolvedValue({
+      tasks: [first, second],
+      total: 2,
+    });
+
+    mockedUpdate.mockImplementation((taskId) => {
+      if (taskId === 40) {
+        return pendingAssignment;
+      }
+
+      return Promise.resolve({
+        ...second,
+        due_date: deadline,
+      });
+    });
+
+    renderManager({
+      canAssignChecklist: true,
+      eventStartsAt: "2030-06-01T18:00:00Z",
+    });
+
+    await screen.findByRole("heading", { name: "Setup" });
+
+    const firstCard = screen.getByRole("heading", {
+      name: "Setup",
+    }).closest("article")!;
+
+    const secondCard = screen.getByRole("heading", {
+      name: "Publicity",
+    }).closest("article")!;
+
+    const assignment = within(firstCard).getByRole("combobox");
+
+    await user.selectOptions(assignment, "");
+
+    await waitFor(() => {
+      expect(mockedUpdate).toHaveBeenCalledWith(40, {
+        assignee_id: null,
+      });
+    });
+
+    await user.click(
+      within(secondCard).getByRole("button", {
+        name: "Edit deadline",
+      }),
+    );
+
+    fireEvent.change(
+      within(secondCard).getByLabelText("Category deadline"),
+      { target: { value: localDeadline } },
+    );
+
+    await user.click(
+      within(secondCard).getByRole("button", {
+        name: "Save deadline",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mockedUpdate).toHaveBeenCalledWith(41, {
+        due_date: deadline,
+      });
+      expect(
+        within(secondCard).queryByLabelText("Category deadline"),
+      ).not.toBeInTheDocument();
+    });
+
+    rejectAssignment(new Error("Assignment failed"));
+
+    await waitFor(() => {
+      expect(assignment).toHaveValue("2");
+    });
+
+    await user.click(
+      within(secondCard).getByRole("button", {
+        name: "Edit deadline",
+      }),
+    );
+
+    expect(
+      within(secondCard).getByLabelText("Category deadline"),
+    ).toHaveValue(localDeadline);
+  });
+
+  it("saves a checklist deadline and synchronizes the updated task", async () => {
+    const user = userEvent.setup();
+    const checklist = makeChecklist();
+    const onFallbackTasksChange = vi.fn();
+
+    const localDeadline = "2030-05-25T15:30";
+    const deadline = new Date(localDeadline).toISOString();
+
+    mockedFetch.mockResolvedValue({
+      tasks: [checklist],
+      total: 1,
+    });
+
+    mockedUpdate.mockResolvedValue({
+      ...checklist,
+      due_date: deadline,
+    });
+
+    renderManager({
+      canAssignChecklist: true,
+      eventStartsAt: "2030-06-01T18:00:00Z",
+      onFallbackTasksChange,
+    });
+
+    await user.click(
+      await screen.findByRole("button", { name: "Edit deadline" }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Category deadline"), {
+      target: { value: localDeadline },
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Save deadline" }),
+    );
+
+    await waitFor(() => {
+      expect(mockedUpdate).toHaveBeenCalledWith(40, {
+        due_date: deadline,
+      });
+      expect(
+        screen.queryByLabelText("Category deadline"),
+      ).not.toBeInTheDocument();
+    });
+
+    expect(onFallbackTasksChange).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 40,
+        due_date: deadline,
+        assignee_id: checklist.assignee_id,
+        checklist_items: checklist.checklist_items,
+      }),
+    ]);
+
+    expect(
+      screen.getByRole("progressbar", { name: "Task progress" }),
+    ).toHaveAttribute("aria-valuenow", "50");
+
+    await user.click(
+      screen.getByRole("button", { name: "Edit deadline" }),
+    );
+
+    expect(screen.getByLabelText("Category deadline")).toHaveValue(
+      localDeadline,
+    );
+  });
 
   it("saves renamed, reordered, and edited checklist items", async () => {
     const user = userEvent.setup();

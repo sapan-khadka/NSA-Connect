@@ -613,7 +613,6 @@ export function EventTaskManager({
       return;
     }
 
-    const snapshot = tasks;
     setTogglingItemId(itemId);
     setTasks((current) =>
       replaceEventTaskInList(
@@ -634,7 +633,11 @@ export function EventTaskManager({
         return next;
       });
     } catch {
-      setTasks(snapshot);
+      setTasks((current) =>
+        current.map((entry) =>
+          entry.id === taskId ? task : entry,
+        ),
+      );
     } finally {
       setTogglingItemId(null);
     }
@@ -735,6 +738,25 @@ export function EventTaskManager({
     }
   }
 
+  async function handleSaveChecklistDeadline(
+    taskId: number,
+    dueDate: string,
+  ) {
+    if (!canAssignChecklist) {
+      throw new Error("You cannot modify this deadline.");
+    }
+
+    const updated = await updateEventTask(taskId, {
+      due_date: dueDate,
+    });
+
+    setTasks((current) => {
+      const next = replaceEventTaskInList(current, updated);
+      syncFallbackTasks(next);
+      return next;
+    });
+  }
+
   async function handleAssignChecklistTask(
     taskId: number,
     nextAssigneeId: number | null,
@@ -748,7 +770,6 @@ export function EventTaskManager({
       return;
     }
 
-    const snapshot = tasks;
     setAssigningTaskId(taskId);
     setTasks((current) =>
       replaceEventTaskInList(current, {
@@ -767,7 +788,11 @@ export function EventTaskManager({
         return next;
       });
     } catch {
-      setTasks(snapshot);
+      setTasks((current) =>
+        current.map((entry) =>
+          entry.id === taskId ? task : entry,
+        ),
+      );
     } finally {
       setAssigningTaskId(null);
     }
@@ -1092,6 +1117,7 @@ export function EventTaskManager({
               onAssign={(taskId, nextAssigneeId) => {
                 void handleAssignChecklistTask(taskId, nextAssigneeId);
               }}
+              onSaveDeadline={handleSaveChecklistDeadline}
               onSaveStructure={handleSaveChecklist}
               onDeleteCategory={(checklist) => {
                 void handleDeleteChecklist(checklist);

@@ -1,9 +1,11 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MemberResponse } from "../lib/auth-api";
 import { PrepTaskChecklist } from "./PrepTaskChecklist";
+import { ChecklistTaskCard } from "./ChecklistTaskCard";
+import { prepTaskToEventTask } from "../lib/task-adapters";
 import type { PrepTaskResponse } from "../lib/events-api";
 
 const assignableMembers: MemberResponse[] = [
@@ -115,5 +117,198 @@ describe("PrepTaskChecklist", () => {
 
     await user.click(screen.getByRole("button", { name: "Check Reserve room" }));
     expect(onToggleItem).toHaveBeenCalledWith(10, 1, true);
+  });
+});
+
+
+describe("Checklist deadline editing", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  const normalizedTask = prepTaskToEventTask(task, {
+    id: 1,
+    name: "Demo event",
+  });
+
+  function renderDeadlineCard(
+    overrides: Partial<
+      React.ComponentProps<typeof ChecklistTaskCard>
+    > = {},
+  ) {
+    const onSaveDeadline = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <ChecklistTaskCard
+        task={normalizedTask}
+        canToggle
+        canAssign
+        assignableMembers={assignableMembers}
+        onToggleItem={vi.fn()}
+        onAssign={vi.fn()}
+        onSaveDeadline={onSaveDeadline}
+        {...overrides}
+      />,
+    );
+
+    return onSaveDeadline;
+  }
+
+  async function openEditor() {
+    await userEvent.setup().click(
+      screen.getByRole("button", { name: "Edit deadline" }),
+    );
+
+    return screen.getByLabelText(
+      "Category deadline",
+    ) as HTMLInputElement;
+  }
+
+  it("prefills the existing deadline in local time", async () => {
+    renderDeadlineCard();
+
+    const input = await openEditor();
+
+    expect(input).toHaveAttribute("type", "datetime-local");
+
+    expect(new Date(input.value).toISOString()).toBe(
+      new Date(task.due_date).toISOString(),
+    );
+  });
+
+  it("submits the updated deadline as an ISO timestamp", async () => {
+    const onSaveDeadline = renderDeadlineCard();
+
+    const input = await openEditor();
+    const value = "2030-06-08T15:30";
+
+    fireEvent.change(input, {
+      target: { value },
+    });
+
+    await userEvent.setup().click(
+      screen.getByRole("button", { name: "Save deadline" }),
+    );
+
+    expect(onSaveDeadline).toHaveBeenCalledTimes(1);
+
+    expect(onSaveDeadline).toHaveBeenCalledWith(
+      task.id,
+      new Date(value).toISOString(),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByLabelText("Category deadline"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("cancels without saving and restores the original value", async () => {
+    const onSaveDeadline = renderDeadlineCard();
+
+    const input = await openEditor();
+    const originalValue = input.value;
+
+    fireEvent.change(input, {
+      target: { value: "2030-06-08T15:30" },
+    });
+
+    await userEvent.setup().click(
+      screen.getByRole("button", { name: "Cancel" }),
+    );
+
+    expect(onSaveDeadline).not.toHaveBeenCalled();
+
+    const reopened = await openEditor();
+
+    expect(reopened.value).toBe(originalValue);
+  });
+
+  it("disables saving when the deadline is empty", async () => {
+    const onSaveDeadline = renderDeadlineCard();
+
+    const input = await openEditor();
+
+    fireEvent.change(input, {
+      target: { value: "" },
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Save deadline" }),
+    ).toBeDisabled();
+
+    expect(onSaveDeadline).not.toHaveBeenCalled();
+  });
+
+  it("displays backend validation errors and keeps the editor open", async () => {
+    const message = "Task due date must be before the event starts";
+
+    const onSaveDeadline = vi.fn().mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 400,
+        data: { detail: message },
+      },
+    });
+
+    renderDeadlineCard({ onSaveDeadline });
+
+    const input = await openEditor();
+
+    fireEvent.change(input, {
+      target: { value: "2030-06-15T12:00" },
+    });
+
+    await userEvent.setup().click(
+      screen.getByRole("button", { name: "Save deadline" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      message,
+    );
+
+    expect(input).toBeInTheDocument();
+    expect(input.value).toBe("2030-06-15T12:00");
+  });
+
+  it("hides deadline editing from unauthorized members", () => {
+    renderDeadlineCard({ canAssign: false });
+
+    expect(
+      screen.queryByRole("button", { name: "Edit deadline" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("disables deadline editing during assignment", () => {
+    renderDeadlineCard({ assigningTaskId: task.id });
+
+    expect(
+      screen.getByRole("button", { name: "Edit deadline" }),
+    ).toBeDisabled();
+  });
+
+  it("disables deadline editing during a checklist item update", () => {
+    renderDeadlineCard({
+      togglingItemId: normalizedTask.checklist_items[0].id,
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Edit deadline" }),
+    ).toBeDisabled();
+  });
+
+  it("prevents checklist toggles while editing a deadline", async () => {
+    renderDeadlineCard();
+
+    await openEditor();
+
+    expect(
+      screen.getByRole("button", { name: "Check Reserve room" }),
+    ).toBeDisabled();
+
+    expect(
+      screen.queryByLabelText("Assign checklist task"),
+    ).not.toBeInTheDocument();
   });
 });

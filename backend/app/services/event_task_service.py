@@ -413,6 +413,19 @@ def update_event_task(
     if task.task_kind == EventTaskKind.CHECKLIST:
         _lock_checklist_rows(db, task)
 
+    if "due_date" in updates and task.task_kind == EventTaskKind.CHECKLIST:
+        due_date = updates["due_date"]
+        if due_date is None:
+            raise InvalidPrepTaskDueDateError(
+                "Checklist tasks require a deadline"
+            )
+        if due_date.tzinfo is None or due_date.utcoffset() is None:
+            raise InvalidPrepTaskDueDateError(
+                "Task due date must include a timezone"
+            )
+        _validate_checklist_due_date(due_date, task.event.starts_at)
+        updates["due_date"] = _as_utc(due_date)
+
     if "assignee_id" in updates:
         require_board_role = task.task_kind != EventTaskKind.SIMPLE
         _validate_assignee(
