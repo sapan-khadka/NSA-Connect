@@ -29,6 +29,7 @@ from app.services.event_task_service import (
     EventTaskForbiddenError,
     EventTaskNotFoundError,
     InvalidEventTaskAssigneeError,
+    InvalidPrepTaskDueDateError,
     create_simple_event_task,
     delete_event_task,
     get_task_overview,
@@ -181,6 +182,12 @@ def update_event_task_endpoint(
                 "Assignee must be a board member or an approved volunteer "
                 "for this event"
             ),
+        ) from None
+
+    except InvalidPrepTaskDueDateError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
         ) from None
 
     return EventTaskResponse.from_task(task)

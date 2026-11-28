@@ -46,6 +46,10 @@ type ChecklistTaskCardProps = {
   assigningTaskId?: number | null;
   onToggleItem: (taskId: number, itemId: number, isCompleted: boolean) => void;
   onAssign: (taskId: number, assigneeId: number | null) => void;
+  onSaveDeadline?: (
+    taskId: number,
+    dueDate: string,
+  ) => Promise<void>;
   onSaveStructure?: (
     taskId: number,
     draft: ChecklistStructureDraft,
@@ -99,11 +103,51 @@ export function ChecklistTaskCard({
   assigningTaskId = null,
   onToggleItem,
   onAssign,
+  onSaveDeadline,
   onSaveStructure,
   onDeleteCategory,
   onStructurePreview,
 }: ChecklistTaskCardProps) {
   const [editing, setEditing] = useState(false);
+  const [editingDeadline, setEditingDeadline] = useState(false);
+  const [deadline, setDeadline] = useState("");
+  const [savingDeadline, setSavingDeadline] = useState(false);
+  const [deadlineError, setDeadlineError] = useState<string | null>(null);
+
+  function startDeadlineEditing() {
+    const current = task.due_date ? new Date(task.due_date) : null;
+    if (current && !Number.isNaN(current.getTime())) {
+      const local = new Date(
+        current.getTime() - current.getTimezoneOffset() * 60000,
+      );
+      setDeadline(local.toISOString().slice(0, 16));
+    } else {
+      setDeadline("");
+    }
+    setDeadlineError(null);
+    setEditingDeadline(true);
+  }
+
+  async function saveDeadline() {
+    if (!canAssign || !onSaveDeadline || savingDeadline) return;
+
+    const value = new Date(deadline);
+    if (!deadline || Number.isNaN(value.getTime())) {
+      setDeadlineError("Please select a valid deadline.");
+      return;
+    }
+
+    setSavingDeadline(true);
+    setDeadlineError(null);
+    try {
+      await onSaveDeadline(task.id, value.toISOString());
+      setEditingDeadline(false);
+    } catch (error) {
+      setDeadlineError(getApiErrorMessage(error));
+    } finally {
+      setSavingDeadline(false);
+    }
+  }
   const [title, setTitle] = useState(task.group_name ?? task.title);
   const [baseTitle, setBaseTitle] = useState(task.group_name ?? task.title);
   const [baseItems, setBaseItems] = useState<
@@ -277,7 +321,7 @@ export function ChecklistTaskCard({
             </Badge>
           ) : null}
           {!editing && showOverdue ? <Badge variant="danger">Overdue</Badge> : null}
-          {!editing && canEditStructure ? (
+          {!editing && !editingDeadline && canEditStructure ? (
             <button
               type="button"
               className={textButtonClassName}
@@ -286,7 +330,7 @@ export function ChecklistTaskCard({
               Edit checklist
             </button>
           ) : null}
-          {!editing && canDeleteCategory ? (
+          {!editing && !editingDeadline && canDeleteCategory ? (
             <button
               type="button"
               className={textButtonClassName}
@@ -310,7 +354,69 @@ export function ChecklistTaskCard({
         </p>
       ) : null}
 
-      {canAssign && !editing ? (
+      {canAssign && onSaveDeadline && !editing ? (
+        <div className="mt-2">
+          {editingDeadline ? (
+            <div className="space-y-2">
+              <label
+                htmlFor={`checklist-deadline-${task.id}`}
+                className="block text-xs font-medium text-label"
+              >
+                Category deadline
+              </label>
+              <input
+                id={`checklist-deadline-${task.id}`}
+                type="datetime-local"
+                value={deadline}
+                disabled={savingDeadline}
+                onChange={(event) => setDeadline(event.target.value)}
+                className={`${inputFieldClassName} w-full min-w-0`}
+              />
+              {deadlineError ? (
+                <p className="ds-field-error" role="alert">
+                  {deadlineError}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  loading={savingDeadline}
+                  disabled={savingDeadline || !deadline}
+                  onClick={() => void saveDeadline()}
+                >
+                  Save deadline
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={savingDeadline}
+                  onClick={() => setEditingDeadline(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={textButtonClassName}
+              disabled={
+                assigningTaskId === task.id ||
+                task.checklist_items.some(
+                  (item) => item.id === togglingItemId,
+                )
+              }
+              onClick={startDeadlineEditing}
+            >
+              Edit deadline
+            </button>
+          )}
+        </div>
+      ) : null}
+
+      {canAssign && !editing && !editingDeadline ? (
         <PrepTaskAssigneeSelect
           assigneeId={task.assignee_id}
           assignableMembers={assignableMembers}
@@ -435,7 +541,7 @@ export function ChecklistTaskCard({
                   type="button"
                   aria-label={`${item.is_completed ? "Uncheck" : "Check"} ${item.label}`}
                   aria-pressed={item.is_completed}
-                  disabled={!canToggle || isPending}
+                  disabled={!canToggle || isPending || editingDeadline}
                   onClick={() =>
                     onToggleItem(task.id, item.id, !item.is_completed)
                   }
