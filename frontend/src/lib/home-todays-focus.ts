@@ -27,6 +27,7 @@ import {
 import type { MeetingSummary } from "./meetings-api";
 import { meetingWorkspacePath } from "./meeting-workspace";
 import { eventDetailPath } from "./event-links";
+import { localCalendarDaysBetween } from "./format-datetime";
 
 /** Hard cap so Focus stays scannable in one glance. */
 export const FOCUS_MAX_ITEMS = 5;
@@ -62,15 +63,16 @@ function formatMoney(value: number): string {
 }
 
 export function daysUntil(iso: string, now: Date): number | null {
-  const start = new Date(iso).getTime();
-  if (!Number.isFinite(start)) {
+  const start = new Date(iso);
+  if (
+    !Number.isFinite(start.getTime()) ||
+    !Number.isFinite(now.getTime()) ||
+    start.getTime() <= now.getTime()
+  ) {
     return null;
   }
-  const diff = start - now.getTime();
-  if (diff <= 0) {
-    return 0;
-  }
-  return Math.ceil(diff / 86_400_000);
+
+  return localCalendarDaysBetween(now, start);
 }
 
 /** Most recent past meeting without minutes still inside the lookback window. */
@@ -215,16 +217,18 @@ export function buildTodaysFocusItems({
     });
   }
 
-  // 7. Near-term event only — day-of and far-out stay out.
+  // 7. Upcoming events within the local calendar-day horizon.
   if (nextEvent) {
     const days = daysUntil(nextEvent.starts_at, now);
-    if (days != null && days >= 1 && days <= eventHorizonDays) {
+    if (days != null && days >= 0 && days <= eventHorizonDays) {
       items.push({
         id: "next-event",
         label:
-          days === 1
-            ? `${nextEvent.name} starts tomorrow`
-            : `${nextEvent.name} starts in ${days} days`,
+          days === 0
+            ? `${nextEvent.name} starts today`
+            : days === 1
+              ? `${nextEvent.name} starts tomorrow`
+              : `${nextEvent.name} starts in ${days} days`,
         detail: "Upcoming event",
         to: eventDetailPath(nextEvent.id),
         tone: "info",

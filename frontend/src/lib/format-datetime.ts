@@ -82,6 +82,19 @@ export function formatIsoDateLabel(isoDate: string): string {
   }).format(new Date(year, month - 1, day));
 }
 
+/**
+ * Difference between local calendar dates, independent of DST day length.
+ */
+export function localCalendarDaysBetween(
+  start: Date,
+  end: Date,
+): number {
+  const calendarDay = (date: Date) =>
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+
+  return (calendarDay(end) - calendarDay(start)) / 86_400_000;
+}
+
 export function formatCountdownBadge(isoDate: string, now = new Date()): string {
   const start = new Date(isoDate).getTime();
   const diffMs = start - now.getTime();
@@ -93,8 +106,8 @@ export function formatCountdownBadge(isoDate: string, now = new Date()): string 
     return "Happening now";
   }
 
-  const days = Math.floor(diffMs / 86_400_000);
-  const hours = Math.floor((diffMs % 86_400_000) / 3_600_000);
+  const days = localCalendarDaysBetween(now, new Date(start));
+  const hours = Math.floor(diffMs / 3_600_000);
 
   if (days > 1) {
     return `${days} days left`;
