@@ -79,3 +79,20 @@ describe("formatCountdownBadge", () => {
     );
   });
 });
+
+describe("local calendar-day countdown regression", () => {
+  it.each([
+    ["2026-11-28T14:00:00", "2026-11-28T18:00:00", "4 hr left"],
+    ["2026-11-28T14:00:00", "2026-11-28T14:25:00", "25 min left"],
+    ["2026-11-28T23:00:00", "2026-11-29T01:00:00", "Tomorrow"],
+    ["2026-11-28T14:00:00", "2026-11-29T18:00:00", "Tomorrow"],
+    ["2026-11-28T23:00:00", "2026-11-30T01:00:00", "2 days left"],
+    ["2026-12-31T23:00:00", "2027-01-01T01:00:00", "Tomorrow"],
+    ["2026-03-07T12:00:00", "2026-03-08T12:00:00", "Tomorrow"],
+    ["2026-10-31T12:00:00", "2026-11-01T12:00:00", "Tomorrow"],
+    ["2026-11-28T14:00:00", "2026-11-28T14:00:00", "Happening now"],
+    ["2026-11-28T14:00:00", "not-a-date", "Soon"],
+  ] as const)("handles %s to %s", (nowIso, startsAt, expected) => {
+    expect(formatCountdownBadge(startsAt, new Date(nowIso))).toBe(expected);
+  });
+});

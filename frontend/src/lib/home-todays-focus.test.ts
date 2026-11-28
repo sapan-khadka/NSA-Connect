@@ -198,3 +198,43 @@ describe("pickMinutesMissingMeeting", () => {
     expect(picked).toBeNull();
   });
 });
+
+describe("local calendar-day event regression", () => {
+  it.each([
+    ["2026-11-28T14:00:00", "2026-11-28T18:00:00", "starts today"],
+    ["2026-11-28T23:00:00", "2026-11-29T01:00:00", "starts tomorrow"],
+    ["2026-11-28T14:00:00", "2026-11-29T18:00:00", "starts tomorrow"],
+    ["2026-11-28T23:00:00", "2026-11-30T01:00:00", "starts in 2 days"],
+    ["2026-11-28T14:00:00", "2026-12-12T18:00:00", "starts in 14 days"],
+    ["2026-12-31T23:00:00", "2027-01-01T01:00:00", "starts tomorrow"],
+    ["2026-03-07T12:00:00", "2026-03-08T12:00:00", "starts tomorrow"],
+    ["2026-10-31T12:00:00", "2026-11-01T12:00:00", "starts tomorrow"],
+    ["2026-11-28T14:00:00", "2026-11-28T10:00:00", null],
+    ["2026-11-28T14:00:00", "2026-11-28T14:00:00", null],
+    ["2026-11-28T14:00:00", "2026-12-13T01:00:00", null],
+    ["2026-11-28T14:00:00", "not-a-date", null],
+  ] as const)("handles %s to %s", (nowIso, startsAt, expected) => {
+    const items = buildTodaysFocusItems({
+      tasksSummary: emptyTasks,
+      tasksPath: "/events/tasks",
+      pendingMemberApprovals: 0,
+      financePendingCount: 0,
+      canReviewMembers: false,
+      canReviewFinance: false,
+      treasuryBalance: null,
+      nextEvent: event({
+        name: "Test event",
+        starts_at: startsAt,
+      }),
+      now: new Date(nowIso),
+    });
+
+    const item = items.find((entry) => entry.id === "next-event");
+
+    if (expected === null) {
+      expect(item).toBeUndefined();
+    } else {
+      expect(item?.label).toBe(`Test event ${expected}`);
+    }
+  });
+});
