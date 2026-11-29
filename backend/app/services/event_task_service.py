@@ -2,7 +2,7 @@ import logging
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.permissions import member_has_role_at_least
@@ -18,7 +18,9 @@ from app.models.event_task import (
 )
 from app.models.event_volunteer_signup import EventVolunteerSignup
 from app.models.member import Member, MemberPosition, MemberRole, MemberStatus
+from app.models.notification_sent_log import NotificationSentLog
 from app.models.preptask import PrepTaskGroup
+from app.models.reminder import PrepTaskReminder
 from app.schemas.event_task import (
     ChecklistEventTaskCreateRequest,
     ChecklistStructureUpdateRequest,
@@ -517,10 +519,37 @@ def delete_event_task(db: Session, task_id: int, *, actor: Member | None = None)
         raise EventTaskNotFoundError
     if actor is not None:
         _require_event_in_member_org(db, task.event, actor)
+    # Lock the parent before cleaning up dependent records.
+    locked_task_id = db.scalar(
+        select(EventTask.id)
+        .where(EventTask.id == task.id)
+        .with_for_update()
+    )
+    if locked_task_id is None:
+        raise EventTaskNotFoundError
+
     if task.task_kind == EventTaskKind.CHECKLIST:
         _lock_checklist_rows(db, task)
-    db.delete(task)
-    db.commit()
+
+    try:
+        # Preserve notification delivery history.
+        db.execute(
+            update(NotificationSentLog)
+            .where(NotificationSentLog.event_task_id == task.id)
+            .values(event_task_id=None)
+        )
+
+        # Reminder records cannot exist without their task.
+        db.execute(
+            delete(PrepTaskReminder)
+            .where(PrepTaskReminder.event_task_id == task.id)
+        )
+
+        db.delete(task)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
 
 _TEMP_SORT_ORDER_BASE = 10_000

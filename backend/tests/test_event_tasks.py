@@ -594,3 +594,86 @@ def test_list_event_tasks_for_event(
     )
     assert response.status_code == 200
     assert response.json()["total"] == 1
+
+
+def test_delete_task_with_notification_and_reminder(
+    client,
+    db_session,
+    president_headers,
+    board_member,
+):
+    from sqlalchemy import text
+
+    from app.models.event_task import EventTask
+    from app.models.notification_sent_log import (
+        NotificationSentLog,
+        NotificationType,
+    )
+    from app.models.reminder import PrepTaskReminder, ReminderType
+
+    event = _create_event(client, president_headers)
+    task = _create_task(
+        client,
+        president_headers,
+        event["id"],
+        assignee_id=board_member.id,
+    ).json()
+
+    task_id = task["id"]
+
+    notification = NotificationSentLog(
+        member_id=board_member.id,
+        notification_type=NotificationType.TASK_ASSIGNED,
+        event_id=event["id"],
+        event_task_id=task_id,
+        recipient_email=board_member.email,
+        success=True,
+    )
+
+    reminder = PrepTaskReminder(
+        event_task_id=task_id,
+        assignee_id=board_member.id,
+        reminder_type=ReminderType.DUE_SOON,
+        recipient_email=board_member.email,
+    )
+
+    db_session.add_all([notification, reminder])
+    db_session.commit()
+
+    notification_id = notification.id
+    reminder_id = reminder.id
+
+    db_session.commit()
+    connection = db_session.connection()
+    connection.execute(text("PRAGMA foreign_keys=ON"))
+
+    assert connection.execute(
+        text("PRAGMA foreign_keys")
+    ).scalar() == 1
+    db_session.commit()
+
+    try:
+        response = client.delete(
+            f"/api/v1/event-tasks/{task_id}",
+            headers=president_headers,
+        )
+
+        assert response.status_code == 204, response.text
+
+        db_session.expire_all()
+        assert db_session.get(EventTask, task_id) is None
+
+        saved_log = db_session.get(
+            NotificationSentLog, notification_id
+        )
+        assert saved_log is not None
+        assert saved_log.event_task_id is None
+
+        assert db_session.get(
+            PrepTaskReminder, reminder_id
+        ) is None
+
+    finally:
+        db_session.rollback()
+        db_session.execute(text("PRAGMA foreign_keys=OFF"))
+        db_session.commit()
